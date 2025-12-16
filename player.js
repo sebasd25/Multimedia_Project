@@ -1,16 +1,27 @@
 const video = document.getElementById('video');
-const progress = document.querySelector('.progress');
-const canvas = document.getElementById('timeline');
-const playButton = document.querySelector('[data-play]');
-const volumeSlider = document.querySelector('[data-volume]');
-const speedSelect = document.querySelector('[data-speed]');
-const fullscreenButton = document.querySelector('[data-fullscreen]');
 const player = document.querySelector('.player');
 
-const ctx = canvas ? canvas.getContext('2d') : null;
+const progress = document.querySelector('.progress');
+const timelineCanvas = document.getElementById('timeline');
+const timelineCtx = timelineCanvas ? timelineCanvas.getContext('2d') : null;
 
-if (!video || !canvas || !progress || !ctx) {
-  console.warn('Player: some required elements are missing.');
+const playButton = document.querySelector('[data-play]');
+const muteButton = document.querySelector('[data-mute]');
+const volumeSlider = document.querySelector('[data-volume]');
+const meterFill = document.querySelector('[data-meter-fill]');
+const speedSelect = document.querySelector('[data-speed]');
+const fullscreenButton = document.querySelector('[data-fullscreen]');
+
+const audioCanvas = document.getElementById('audioviz');
+const audioCtx2d = audioCanvas ? audioCanvas.getContext('2d') : null;
+
+function clamp(n, min, max) {
+  return Math.min(max, Math.max(min, n));
+}
+
+function getCssVar(name, fallback) {
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return val || fallback;
 }
 
 function drawRoundedRect(ctx, x, y, width, height, radius, fillStyle, strokeStyle) {
@@ -38,31 +49,28 @@ function drawRoundedRect(ctx, x, y, width, height, radius, fillStyle, strokeStyl
   }
 }
 
-function resizeCanvas() {
-  if (!canvas || !progress || !ctx) return;
-
+function resizeTimelineCanvas() {
+  if (!timelineCanvas || !progress || !timelineCtx) return;
   const rect = progress.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
 
-  canvas.width = rect.width * dpr;
-  canvas.height = rect.height * dpr;
-
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  timelineCanvas.width = Math.max(1, Math.floor(rect.width * dpr));
+  timelineCanvas.height = Math.max(1, Math.floor(rect.height * dpr));
+  timelineCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   drawTimeline();
 }
 
 function drawTimeline() {
-  if (!canvas || !progress || !ctx) return;
+  if (!timelineCanvas || !progress || !timelineCtx) return;
 
   const rect = progress.getBoundingClientRect();
   const width = rect.width;
   const height = rect.height;
   const radius = height / 2;
 
-  ctx.clearRect(0, 0, width, height);
-
-  drawRoundedRect(ctx, 0, 0, width, height, radius, '#1d2a4e', '#1a2647');
+  timelineCtx.clearRect(0, 0, width, height);
+  drawRoundedRect(timelineCtx, 0, 0, width, height, radius, '#1d2a4e', '#1a2647');
 
   const duration = video.duration || 0;
   const currentTime = video.currentTime || 0;
@@ -70,87 +78,277 @@ function drawTimeline() {
   const playedWidth = width * ratio;
 
   if (playedWidth > 0) {
-    const gradient = ctx.createLinearGradient(0, 0, width, 0);
+    const gradient = timelineCtx.createLinearGradient(0, 0, width, 0);
     gradient.addColorStop(0, '#7a7fff');
     gradient.addColorStop(1, '#4cc9f0');
-    drawRoundedRect(ctx, 0, 0, playedWidth, height, radius, gradient, null);
+    drawRoundedRect(timelineCtx, 0, 0, playedWidth, height, radius, gradient, null);
   }
 
   if (duration) {
     const knobRadius = height * 0.45;
     const knobX = Math.min(width - knobRadius, Math.max(knobRadius, playedWidth));
     const knobY = height / 2;
-    ctx.beginPath();
-    ctx.arc(knobX, knobY, knobRadius, 0, Math.PI * 2);
-    ctx.fillStyle = '#f4f7fb';
-    ctx.fill();
+    timelineCtx.beginPath();
+    timelineCtx.arc(knobX, knobY, knobRadius, 0, Math.PI * 2);
+    timelineCtx.fillStyle = '#f4f7fb';
+    timelineCtx.fill();
   }
 
   const percent = duration ? (currentTime / duration) * 100 : 0;
   progress.setAttribute('aria-valuenow', String(Math.round(percent)));
 }
 
-function seekFromPosition(clientX) {
-  if (!canvas || !progress) return;
-  const rect = canvas.getBoundingClientRect();
+function seekFromClientX(clientX) {
+  if (!progress || !video.duration) return;
+  const rect = progress.getBoundingClientRect();
   const x = clientX - rect.left;
-  const ratio = Math.min(1, Math.max(0, x / rect.width));
-  if (video.duration) {
-    video.currentTime = ratio * video.duration;
+  const ratio = clamp(x / rect.width, 0, 1);
+  video.currentTime = ratio * video.duration;
+}
+
+let isScrubbing = false;
+let resumeAfterScrub = false;
+
+async function onScrubStart(e) {
+  if (!video.duration) return;
+
+  isScrubbing = true;
+  resumeAfterScrub = !video.paused;
+  if (resumeAfterScrub) video.pause();
+
+  progress.setPointerCapture?.(e.pointerId);
+  seekFromClientX(e.clientX);
+  drawTimeline();
+}
+
+function onScrubMove(e) {
+  if (!isScrubbing) return;
+  seekFromClientX(e.clientX);
+  drawTimeline();
+}
+
+async function onScrubEnd(e) {
+  if (!isScrubbing) return;
+  isScrubbing = false;
+  progress.releasePointerCapture?.(e.pointerId);
+
+  if (resumeAfterScrub) {
+    await ensureAudioGraphRunning();
+    video.play().catch(() => {});
   }
 }
 
 video.addEventListener('timeupdate', drawTimeline);
 video.addEventListener('seeked', drawTimeline);
-video.addEventListener('play', drawTimeline);
-video.addEventListener('pause', drawTimeline);
+video.addEventListener('loadedmetadata', () => {
+  resizeTimelineCanvas();
+  drawTimeline();
+});
 
-if (video.readyState >= 1) {
-  resizeCanvas();
-} else {
-  video.addEventListener('loadedmetadata', resizeCanvas);
+window.addEventListener('resize', () => {
+  resizeTimelineCanvas();
+  resizeAudioCanvas();
+});
+
+if (progress) {
+  progress.addEventListener('pointerdown', onScrubStart);
+  progress.addEventListener('pointermove', onScrubMove);
+  progress.addEventListener('pointerup', onScrubEnd);
+  progress.addEventListener('pointercancel', onScrubEnd);
+
+  progress.addEventListener('keydown', (event) => {
+    if (!video.duration) return;
+
+    const step = video.duration / 20;
+    let handled = false;
+
+    switch (event.key) {
+      case 'ArrowLeft':
+        video.currentTime = Math.max(0, video.currentTime - step);
+        handled = true;
+        break;
+      case 'ArrowRight':
+        video.currentTime = Math.min(video.duration, video.currentTime + step);
+        handled = true;
+        break;
+      case 'Home':
+        video.currentTime = 0;
+        handled = true;
+        break;
+      case 'End':
+        video.currentTime = video.duration;
+        handled = true;
+        break;
+    }
+
+    if (handled) {
+      event.preventDefault();
+      drawTimeline();
+    }
+  });
 }
 
-window.addEventListener('resize', resizeCanvas);
+function toggleFullscreen() {
+  if (!player) return;
 
-canvas.addEventListener('click', (event) => {
-  seekFromPosition(event.clientX);
-});
-
-progress.addEventListener('keydown', (event) => {
-  if (!video.duration) return;
-
-  const step = video.duration / 20;
-  let handled = false;
-
-  switch (event.key) {
-    case 'ArrowLeft':
-      video.currentTime = Math.max(0, video.currentTime - step);
-      handled = true;
-      break;
-    case 'ArrowRight':
-      video.currentTime = Math.min(video.duration, video.currentTime + step);
-      handled = true;
-      break;
-    case 'Home':
-      video.currentTime = 0;
-      handled = true;
-      break;
-    case 'End':
-      video.currentTime = video.duration;
-      handled = true;
-      break;
+  if (video.webkitEnterFullscreen && /iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    video.webkitEnterFullscreen();
+    return;
   }
 
-  if (handled) {
-    event.preventDefault();
-    drawTimeline();
-  }
-});
+  const isFs = !!document.fullscreenElement;
 
-function togglePlay() {
+  if (!isFs) {
+    const req = player.requestFullscreen || player.webkitRequestFullscreen || player.mozRequestFullScreen || player.msRequestFullscreen;
+    if (req) req.call(player);
+  } else {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+    if (exit) exit.call(document);
+  }
+}
+
+function syncFullscreenClass() {
+  const isFs = !!document.fullscreenElement;
+  player?.classList.toggle('is-fullscreen', isFs);
+
+  resizeTimelineCanvas();
+  resizeAudioCanvas();
+  drawTimeline();
+  drawAudioFrame();
+}
+
+document.addEventListener('fullscreenchange', syncFullscreenClass);
+document.addEventListener('webkitfullscreenchange', syncFullscreenClass);
+
+if (fullscreenButton) fullscreenButton.addEventListener('click', toggleFullscreen);
+
+const audioEngine = {
+  context: null,
+  source: null,
+  gain: null,
+  analyser: null,
+  timeData: null,
+  rafId: null,
+  ready: false
+};
+
+let lastNonZeroVolume = 1;
+
+function initAudioOnce() {
+  if (audioEngine.ready) return;
+
+  const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextCtor) return;
+
+  const ctxAudio = new AudioContextCtor();
+  const source = ctxAudio.createMediaElementSource(video);
+
+  const gain = ctxAudio.createGain();
+  gain.gain.value = 1;
+
+  const analyser = ctxAudio.createAnalyser();
+  analyser.fftSize = 2048;
+  analyser.smoothingTimeConstant = 0.85;
+
+  source.connect(gain);
+  gain.connect(analyser);
+  analyser.connect(ctxAudio.destination);
+
+  audioEngine.context = ctxAudio;
+  audioEngine.source = source;
+  audioEngine.gain = gain;
+  audioEngine.analyser = analyser;
+  audioEngine.timeData = new Uint8Array(analyser.fftSize);
+  audioEngine.ready = true;
+
+  video.muted = false;
+
+  if (volumeSlider) volumeSlider.value = '1';
+  setGainFromSlider();
+  updateMuteVisual();
+
+  resizeAudioCanvas();
+  drawAudioFrame();
+}
+
+async function ensureAudioGraphRunning() {
+  initAudioOnce();
+  if (!audioEngine.context) return;
+
+  if (audioEngine.context.state === 'suspended') {
+    try {
+      await audioEngine.context.resume();
+    } catch (_) {}
+  }
+}
+
+function setGain(value01) {
+  if (!audioEngine.gain) return;
+  audioEngine.gain.gain.value = clamp(value01, 0, 1);
+}
+
+function getGain() {
+  if (audioEngine.gain) return audioEngine.gain.gain.value;
+  return video.muted ? 0 : (video.volume ?? 1);
+}
+
+function setGainFromSlider() {
+  const v = volumeSlider ? parseFloat(volumeSlider.value) : 1;
+  const vol = Number.isFinite(v) ? clamp(v, 0, 1) : 1;
+
+  if (vol > 0) lastNonZeroVolume = vol;
+
+  if (audioEngine.gain) {
+    setGain(vol);
+  } else {
+    video.volume = vol;
+    video.muted = vol === 0;
+  }
+}
+
+function updateMuteVisual() {
+  if (!muteButton) return;
+  const muted = getGain() === 0;
+  muteButton.classList.toggle('is-muted', muted);
+  muteButton.setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
+}
+
+async function toggleMute() {
+  await ensureAudioGraphRunning();
+
+  const current = getGain();
+  if (current > 0) {
+    if (audioEngine.gain) setGain(0);
+    else video.muted = true;
+    if (volumeSlider) volumeSlider.value = '0';
+  } else {
+    const restore = clamp(lastNonZeroVolume || 1, 0, 1);
+    if (audioEngine.gain) setGain(restore);
+    else {
+      video.muted = false;
+      video.volume = restore;
+    }
+    if (volumeSlider) volumeSlider.value = String(restore);
+  }
+
+  updateMuteVisual();
+}
+
+if (muteButton) muteButton.addEventListener('click', () => { toggleMute(); });
+
+if (volumeSlider) {
+  volumeSlider.addEventListener('input', async () => {
+    await ensureAudioGraphRunning();
+    setGainFromSlider();
+    updateMuteVisual();
+  });
+}
+
+async function togglePlay() {
+  await ensureAudioGraphRunning();
+
   if (video.paused || video.ended) {
-    video.play();
+    video.play().catch(() => {});
   } else {
     video.pause();
   }
@@ -170,50 +368,123 @@ function updatePlayButton() {
   }
 }
 
-if (playButton) {
-  playButton.addEventListener('click', togglePlay);
-}
-video.addEventListener('click', togglePlay);
+if (playButton) playButton.addEventListener('click', () => { togglePlay(); });
+video.addEventListener('click', () => { togglePlay(); });
+
 video.addEventListener('play', updatePlayButton);
 video.addEventListener('pause', updatePlayButton);
-
 updatePlayButton();
 
-if (volumeSlider) {
-  volumeSlider.value = String(video.volume);
-
-  volumeSlider.addEventListener('input', (event) => {
-    const value = parseFloat(event.target.value);
-    video.volume = isNaN(value) ? 1 : value;
-    video.muted = video.volume === 0;
-  });
-}
-
 if (speedSelect) {
-  video.playbackRate = 1;
-
   speedSelect.addEventListener('change', (event) => {
-    const rawValue = event.target.value || '1';
-    const cleaned = rawValue.replace('×', 'x').toLowerCase();
-    const numeric = parseFloat(cleaned);
-    video.playbackRate = isNaN(numeric) ? 1 : numeric;
+    const numeric = parseFloat(event.target.value);
+    video.playbackRate = Number.isFinite(numeric) ? numeric : 1;
   });
 }
 
-function toggleFullscreen() {
-  if (!player) return;
+document.addEventListener('pointerdown', () => {
+  ensureAudioGraphRunning();
+}, { passive: true });
 
-  if (!document.fullscreenElement) {
-    if (player.requestFullscreen) {
-      player.requestFullscreen();
-    }
-  } else {
-    if (document.exitFullscreen) {
-      document.exitFullscreen();
-    }
+function resizeAudioCanvas() {
+  if (!audioCanvas || !audioCtx2d) return;
+  const rect = audioCanvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+
+  audioCanvas.width = Math.max(1, Math.floor(rect.width * dpr));
+  audioCanvas.height = Math.max(1, Math.floor(rect.height * dpr));
+}
+
+function computeRmsLevel(timeData) {
+  let sum = 0;
+  for (let i = 0; i < timeData.length; i++) {
+    const v = (timeData[i] - 128) / 128;
+    sum += v * v;
+  }
+  return Math.sqrt(sum / timeData.length);
+}
+
+function drawAudioFrame() {
+  if (!audioCanvas || !audioCtx2d) return;
+
+  const w = audioCanvas.width;
+  const h = audioCanvas.height;
+
+  audioCtx2d.clearRect(0, 0, w, h);
+
+  if (!audioEngine.analyser || !audioEngine.timeData) return;
+
+  audioEngine.analyser.getByteTimeDomainData(audioEngine.timeData);
+
+  const accent = getCssVar('--accent', '#7a7fff');
+  const accent2 = getCssVar('--accent-2', '#4cc9f0');
+  const grad = audioCtx2d.createLinearGradient(0, 0, w, 0);
+  grad.addColorStop(0, accent);
+  grad.addColorStop(1, accent2);
+
+  const bars = 64;
+  const gap = Math.max(2, Math.floor(w / 320));
+  const barW = Math.max(2, Math.floor((w - (bars - 1) * gap) / bars));
+  const step = Math.floor(audioEngine.timeData.length / bars);
+  const mid = h / 2;
+
+  let x = 0;
+  for (let i = 0; i < bars; i++) {
+    const idx = i * step;
+    const v = (audioEngine.timeData[idx] - 128) / 128;
+    const amp = Math.abs(v);
+    const barH = Math.max(2, Math.floor(amp * (h * 0.9)));
+    const y = Math.floor(mid - barH / 2);
+
+    audioCtx2d.fillStyle = grad;
+    audioCtx2d.fillRect(x, y, barW, barH);
+    x += barW + gap;
+  }
+
+  if (meterFill) {
+    const rms = computeRmsLevel(audioEngine.timeData);
+    const pct = clamp(rms, 0, 1) * 100;
+    meterFill.style.width = `${pct}%`;
   }
 }
 
-if (fullscreenButton) {
-  fullscreenButton.addEventListener('click', toggleFullscreen);
+function startVisualizer() {
+  if (audioEngine.rafId) return;
+
+  const tick = () => {
+    drawAudioFrame();
+    audioEngine.rafId = requestAnimationFrame(tick);
+  };
+  audioEngine.rafId = requestAnimationFrame(tick);
+}
+
+function stopVisualizer() {
+  if (!audioEngine.rafId) return;
+  cancelAnimationFrame(audioEngine.rafId);
+  audioEngine.rafId = null;
+  drawAudioFrame();
+}
+
+video.addEventListener('play', async () => {
+  await ensureAudioGraphRunning();
+  startVisualizer();
+});
+
+video.addEventListener('pause', stopVisualizer);
+video.addEventListener('ended', stopVisualizer);
+
+if (video.readyState >= 1) {
+  resizeTimelineCanvas();
+  resizeAudioCanvas();
+  drawTimeline();
+  drawAudioFrame();
+  updateMuteVisual();
+} else {
+  video.addEventListener('loadedmetadata', () => {
+    resizeTimelineCanvas();
+    resizeAudioCanvas();
+    drawTimeline();
+    drawAudioFrame();
+    updateMuteVisual();
+  });
 }

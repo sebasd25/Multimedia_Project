@@ -1,8 +1,22 @@
 # Custom Video Player
 
-Stage 1: HTML & CSS layout complete (custom controls visually present, native controls enabled).
+## Stage 1
+HTML & CSS layout complete (custom controls visually present).
 
-Stage 2: Canvas timeline. Implemented a custom video timeline using the HTML5 Canvas API.  
-The canvas draws the progress bar and handle based on `currentTime / duration`, updates in real time while the video plays, and allows the user to seek by clicking on the bar. Basic custom controls (play/pause, volume, playback speed, fullscreen) were also wired to the `<video>` element.
+## Stage 2
+Canvas API: custom seek timeline drawn using `<canvas>`.
+- Shows played progress and knob based on `currentTime / duration`
+- Updates while playing
+- Supports seeking by clicking the timeline
+- Keyboard seeking supported (left/right, home/end)
+
+## Stage 3 (Audio API)
+Web Audio API implementation (simple):
+- AudioContext created on user gesture
+- `createMediaElementSource(video)` routes the video audio into Web Audio
+- GainNode controls volume (slider) and mute
+- AnalyserNode drives:
+  - Live “wave bars” visualizer (canvas)
+  - Volume meter (RMS level)
 
 Project by Diaconu Sebastian and Popescu Horia Nicolae group 1104
