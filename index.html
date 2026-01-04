@@ -1,32 +1,25 @@
 <!doctype html>
 <html lang="en">
+
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Custom Video Player — Stage 3</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
+
 <body>
   <main class="player-page">
     <section class="player-card" aria-label="Custom video player">
       <figure class="player" id="playerRoot">
-        <video
-          id="video"
-          class="player__video"
-          src="assets/video/sample.mp4"
-          preload="metadata"
-          playsinline
-        >
+        <video id="video" class="player__video" src="assets/video/sample.mp4" preload="metadata" playsinline>
           Sorry, your browser doesn’t support HTML5 video.
         </video>
 
         <figcaption class="player__controls" aria-label="Player controls">
           <div class="control-group control-group--grow">
-            <div class="progress"
-                 role="slider"
-                 aria-label="Seek"
-                 aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"
-                 tabindex="0">
+            <div class="progress" role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="100"
+              aria-valuenow="0" tabindex="0">
               <canvas id="timeline" class="timeline-canvas"></canvas>
             </div>
           </div>
@@ -70,7 +63,7 @@
 
             <div class="select-wrap" aria-label="Playback speed">
               <svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
-                <path d="M12 3a9 9 0 100 18 9 9 0 000-18zm1 4h-2v6l5 3 .9-1.5-3.9-2.3V7z"/>
+                <path d="M12 3a9 9 0 100 18 9 9 0 000-18zm1 4h-2v6l5 3 .9-1.5-3.9-2.3V7z" />
               </svg>
               <select class="select" data-speed>
                 <option value="0.5">0.5×</option>
@@ -86,14 +79,16 @@
               <svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
                 <path d="M4 6h16v12H4zM6 8h12v8H6z"></path>
               </svg>
-              <select class="select" disabled>
-                <option selected>Auto</option>
-                <option>1080p</option>
-                <option>720p</option>
-                <option>480p</option>
-                <option>360p</option>
+              <select class="select" data-quality>
+                <option value="auto" selected>Auto</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="480">480p</option>
+                <option value="360">360p</option>
               </select>
             </div>
+
+            <div class="quality-badge" data-quality-badge aria-live="polite"></div>
 
             <button class="btn icon-btn" aria-label="Toggle fullscreen" data-fullscreen>
               <svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
@@ -109,4 +104,5 @@
 
   <script src="player.js"></script>
 </body>
+
 </html>

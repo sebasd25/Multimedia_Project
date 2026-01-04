@@ -134,7 +134,7 @@ async function onScrubEnd(e) {
 
   if (resumeAfterScrub) {
     await ensureAudioGraphRunning();
-    video.play().catch(() => {});
+    video.play().catch(() => { });
   }
 }
 
@@ -278,7 +278,7 @@ async function ensureAudioGraphRunning() {
   if (audioEngine.context.state === 'suspended') {
     try {
       await audioEngine.context.resume();
-    } catch (_) {}
+    } catch (_) { }
   }
 }
 
@@ -348,7 +348,7 @@ async function togglePlay() {
   await ensureAudioGraphRunning();
 
   if (video.paused || video.ended) {
-    video.play().catch(() => {});
+    video.play().catch(() => { });
   } else {
     video.pause();
   }
@@ -488,3 +488,117 @@ if (video.readyState >= 1) {
     updateMuteVisual();
   });
 }
+
+const qualitySelect = document.querySelector('[data-quality]');
+const qualityBadge = document.querySelector('[data-quality-badge]');
+
+const qualitySources = {
+  'auto': 'assets/video/sample.mp4',
+  '1080': 'assets/video/sample.mp4',
+  '720': 'assets/video/sample.mp4',
+  '480': 'assets/video/sample.mp4',
+  '360': 'assets/video/sample.mp4'
+};
+
+let currentQuality = 'auto';
+let qualityBadgeTimeout = null;
+let qualityOverlay = null;
+
+function getQualityOverlay() {
+  if (qualityOverlay) return qualityOverlay;
+  if (!player) return null;
+
+  const overlay = document.createElement('div');
+  overlay.className = 'quality-overlay';
+  overlay.innerHTML = '<div class="quality-overlay__text"><div class="quality-spinner"></div><span>Switching quality...</span></div>';
+  player.appendChild(overlay);
+  qualityOverlay = overlay;
+  return overlay;
+}
+
+function showQualityBadge(quality) {
+  if (!qualityBadge) return;
+
+  const label = quality === 'auto' ? 'AUTO' : quality + 'p';
+  qualityBadge.textContent = label;
+  qualityBadge.classList.add('visible');
+
+  if (qualityBadgeTimeout) clearTimeout(qualityBadgeTimeout);
+  qualityBadgeTimeout = setTimeout(() => {
+    qualityBadge.classList.remove('visible');
+  }, 2500);
+}
+
+async function switchQuality(newQuality) {
+  if (newQuality === currentQuality) return;
+
+  const overlay = getQualityOverlay();
+  const wasPlaying = !video.paused;
+  const savedTime = video.currentTime;
+  const savedVolume = volumeSlider ? parseFloat(volumeSlider.value) : 1;
+  const newSource = qualitySources[newQuality] || qualitySources['auto'];
+
+  if (overlay) overlay.classList.add('visible');
+
+  video.pause();
+
+  await new Promise(resolve => setTimeout(resolve, 400));
+
+  video.src = newSource;
+
+  await new Promise((resolve, reject) => {
+    const onLoaded = () => {
+      video.removeEventListener('loadedmetadata', onLoaded);
+      video.removeEventListener('error', onError);
+      resolve();
+    };
+    const onError = () => {
+      video.removeEventListener('loadedmetadata', onLoaded);
+      video.removeEventListener('error', onError);
+      reject(new Error('Failed to load video'));
+    };
+    video.addEventListener('loadedmetadata', onLoaded);
+    video.addEventListener('error', onError);
+    video.load();
+  });
+
+  video.currentTime = savedTime;
+
+  await new Promise(resolve => {
+    const onSeeked = () => {
+      video.removeEventListener('seeked', onSeeked);
+      resolve();
+    };
+    video.addEventListener('seeked', onSeeked);
+  });
+
+  video.muted = false;
+  await ensureAudioGraphRunning();
+
+  if (audioEngine.gain) {
+    audioEngine.gain.gain.value = savedVolume;
+  } else {
+    video.volume = savedVolume;
+  }
+
+  if (overlay) overlay.classList.remove('visible');
+
+  currentQuality = newQuality;
+  showQualityBadge(newQuality);
+
+  if (wasPlaying) {
+    video.play().catch(() => { });
+  }
+
+  drawTimeline();
+}
+
+if (qualitySelect) {
+  qualitySelect.addEventListener('change', (event) => {
+    switchQuality(event.target.value);
+  });
+}
+
+video.addEventListener('loadedmetadata', () => {
+  setTimeout(() => showQualityBadge(currentQuality), 500);
+}, { once: true });
